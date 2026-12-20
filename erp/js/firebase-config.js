@@ -6,12 +6,12 @@
    This is the ONLY file you need to touch to connect a Firebase project.
    ============================================================================= */
 const firebaseConfig = {
-  apiKey: "AIzaSyBM3C9QWgIxYTDSKGkkV2yKVPymu-15RdA",
-  authDomain: "pacificwisdomagrotech-b8d36.firebaseapp.com",
-  projectId: "pacificwisdomagrotech-b8d36",
-  storageBucket: "pacificwisdomagrotech-b8d36.firebasestorage.app",
-  messagingSenderId: "706520531855",
-  appId: "1:706520531855:web:a50634e36e258cf48b41fa"
+  apiKey: "AIzaSyAoq629XN7W3KADljuQp4ONu5YlrRdAaX4",
+  authDomain: "pw-agrotech-erp.firebaseapp.com",
+  projectId: "pw-agrotech-erp",
+  storageBucket: "pw-agrotech-erp.firebasestorage.app",
+  messagingSenderId: "980641974493",
+  appId: "1:980641974493:web:e882d2939794313d637334"
 };
 
 /* Your WhatsApp number (with country code, e.g. 91XXXXXXXXXX) — used by the
