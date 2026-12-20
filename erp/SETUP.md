@@ -66,22 +66,7 @@ Admin can now add/edit/delete the public site's notice bar, banner slider,
 and event photos directly from **Website Content** in the ERP sidebar —
 no code, no file uploads. Two things to set up once:
 
-**1. Enable Firebase Storage** (for event photos):
-1. Firebase Console → your project → **Build → Storage** → **Get started**
-2. Choose **production mode** → pick the same region as your Firestore
-3. Go to the **Rules** tab and paste:
-```
-rules_version = '2';
-service firebase.storage {
-  match /b/{bucket}/o {
-    match /events/{fileName} {
-      allow read: if true;
-      allow write: if request.auth != null;
-    }
-  }
-}
-```
-4. Publish
+**1. No Firebase Storage needed.** Event photos are resized automatically and saved inside Firestore itself, so everything stays on the free Spark plan (Storage now requires a paid Blaze plan).
 
 **2. That's it** — the public website already knows how to read
 `cms_notices`, `cms_banners`, and `cms_events` live (see
