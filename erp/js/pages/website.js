@@ -43,7 +43,7 @@ class WebsitePage extends Page {
         <div style="padding:9px 10px">
           <div style="font-size:12.5px;font-weight:700">${e.caption}</div>
           <div class="muted" style="font-size:11.5px">${e.date||''}</div>
-          <button class="btn btn-danger btn-small" style="width:100%;margin-top:7px" onclick="App.pages.website.removeEvent('${e.id}','${e.storagePath||''}')">${Icons.svg('trash-2',13)} Remove</button>
+          <button class="btn btn-danger btn-small" style="width:100%;margin-top:7px" onclick="App.pages.website.removeEvent('${e.id}')">${Icons.svg('trash-2',13)} Remove</button>
         </div>
       </div>`).join('')}</div>`;
   }
@@ -74,54 +74,68 @@ class WebsitePage extends Page {
 
   openEventModal(){
     Modal.open(`<h3>Add Event Photo</h3>
+      <p class="muted" style="font-size:12.5px">Photos are automatically resized to keep things fast — no separate storage service or billing needed.</p>
       <div class="field"><label>Photo</label><input id="evFile" type="file" accept="image/*"></div>
       <div class="field"><label>Caption (English)</label><input id="evCaption" placeholder="e.g. Farmer Training Workshop"></div>
       <div class="field"><label>Caption (Hindi) — optional</label><input id="evCaptionHi" placeholder="e.g. किसान प्रशिक्षण कार्यशाला"></div>
       <div class="field"><label>Date — optional</label><input id="evDate" placeholder="e.g. August 2026"></div>
-      <div class="row"><button class="btn btn-ghost" onclick="Modal.close()">Cancel</button><button class="btn btn-primary" id="evSaveBtn" onclick="App.pages.website.saveEvent()">Upload &amp; Save</button></div>
+      <div class="row"><button class="btn btn-ghost" onclick="Modal.close()">Cancel</button><button class="btn btn-primary" id="evSaveBtn" onclick="App.pages.website.saveEvent()">Save Photo</button></div>
       <div class="err" id="evErr"></div>`);
   }
+  /** Resizes + compresses an image client-side (canvas) into a JPEG data URL
+   *  small enough to live inside a Firestore document — no Firebase Storage
+   *  (and so no Blaze billing plan) required. */
+  _compressImage(file, maxDimension = 1000, quality = 0.7){
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read that file.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("That file doesn't look like a valid image."));
+        img.onload = () => {
+          let { width, height } = img;
+          if(width > maxDimension || height > maxDimension){
+            const scale = maxDimension / Math.max(width, height);
+            width = Math.round(width * scale); height = Math.round(height * scale);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width; canvas.height = height;
+          canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
   async saveEvent(){
-    const fileInput = document.getElementById('evFile');
     const caption = document.getElementById('evCaption').value.trim();
     const captionHi = document.getElementById('evCaptionHi').value.trim();
     const date = document.getElementById('evDate').value.trim();
     const errEl = document.getElementById('evErr');
-    const file = fileInput.files[0];
+    const file = document.getElementById('evFile').files[0];
     if(!file || !caption){ errEl.textContent = 'Choose a photo and enter a caption.'; errEl.style.display='block'; return; }
     const btn = document.getElementById('evSaveBtn');
-    btn.textContent = 'Uploading…'; btn.disabled = true;
-    errEl.style.display = 'none';
-    // A hard timeout so this can never sit on "Uploading..." forever — the
-    // most common real cause of a hang here is Firebase Storage not being
-    // enabled yet (or its security rules not published) for this project.
-    const timeout = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Timed out after 20s. Check that Firebase Storage is enabled for your project (Console → Build → Storage → Get started) and that its rules are published — see SETUP.md.')), 20000)
-    );
+    btn.textContent = 'Saving…'; btn.disabled = true; errEl.style.display = 'none';
     try{
-      const path = `events/${Date.now()}_${file.name}`;
-      const ref = this.app.fb.storage.ref(path);
-      await Promise.race([ref.put(file), timeout]);
-      const imageUrl = await Promise.race([ref.getDownloadURL(), timeout]);
+      let imageUrl = await this._compressImage(file);
+      if(imageUrl.length > 900000) imageUrl = await this._compressImage(file, 700, 0.55); // Firestore docs cap at ~1MB
+      if(imageUrl.length > 900000) throw new Error('This photo is still too large after compression — try a simpler or lower-resolution photo.');
       const list = this.store.cmsEvents;
       const nextOrder = list.length ? Math.max(...list.map(i=>i.order||0)) + 1 : 1;
       await this.db.collection('cms_events').add({
-        imageUrl, storagePath: path, caption, captionHi: captionHi || caption, date,
+        imageUrl, caption, captionHi: captionHi || caption, date,
         order: nextOrder, createdAt: firebase.firestore.FieldValue.serverTimestamp()
       });
       await this.app.activity.log('website', `${this.user.name} added an event photo: ${caption}`);
       Modal.close();
     }catch(e){
-      errEl.textContent = 'Upload failed: ' + e.message;
-      errEl.style.display = 'block';
-      btn.textContent = 'Upload & Save'; btn.disabled = false;
+      errEl.textContent = e.message; errEl.style.display = 'block';
+      btn.textContent = 'Save Photo'; btn.disabled = false;
     }
   }
-  async removeEvent(id, storagePath){
+  async removeEvent(id){
     if(!confirm('Remove this photo?')) return;
     await this.db.collection('cms_events').doc(id).delete();
-    if(storagePath){
-      try{ await this.app.fb.storage.ref(storagePath).delete(); }catch(e){ /* file may already be gone, non-fatal */ }
-    }
   }
 }
