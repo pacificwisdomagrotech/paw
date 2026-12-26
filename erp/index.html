@@ -13,6 +13,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="./css/styles.css">
+<link rel="stylesheet" href="./css/erp2.css">
 </head>
 <body>
 
@@ -62,7 +63,7 @@
 
       <div id="tabPanelPassword" class="login-tab-panel">
         <div id="loginStep">
-          <div class="field"><label>Email</label><input id="loginEmail" type="email" placeholder="you@company.com" autocomplete="username"></div>
+          <div class="field"><label>Email or Mobile number</label><input id="loginEmail" type="text" placeholder="you@company.com  or  10-digit mobile" autocomplete="username" autocapitalize="none"></div>
           <div class="field"><label>Password</label><input id="loginPassword" type="password" placeholder="••••••••" autocomplete="current-password"></div>
           <div style="text-align:right;margin:-10px 0 16px">
             <button class="btn btn-ghost btn-small" style="padding:0" onclick="App.auth.openForgotPassword()">Forgot password?</button>
@@ -145,12 +146,16 @@ function switchLoginTab(name){
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-storage.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script src="https://unpkg.com/lucide@latest"></script>
 
 <script src="./js/core/services.js"></script>
+<script src="./js/core/erp2.js"></script>
 <script src="./js/core/store.js"></script>
 <script src="./js/core/notifications-biometric.js"></script>
 <script src="./js/core/auth.js"></script>
@@ -159,6 +164,8 @@ function switchLoginTab(name){
 <script src="./js/pages/enquiries.js"></script>
 <script src="./js/pages/products.js"></script>
 <script src="./js/pages/orders.js"></script>
+<script src="./js/pages/wallet.js"></script>
+<script src="./js/pages/stock.js"></script>
 <script src="./js/pages/sales.js"></script>
 <script src="./js/pages/crm.js"></script>
 <script src="./js/pages/inventory.js"></script>
