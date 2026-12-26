@@ -1,84 +1,88 @@
-/* -------------------------- 3. DATA STORE -------------------------- */
+/* -------------------------- 3. DATA STORE (v2: role-scoped) -------------------------- */
 
-/** Single source of truth for all Firestore collections. Pages read from
- *  this; it re-renders the current page automatically when data it cares
- *  about changes. Adding a new collection = one more block in attach(). */
+/** Single source of truth for Firestore data. Admin listens to everything; a manager only
+ *  listens to documents carrying his own managerId — so he can never even download
+ *  another manager's wallet, bags or sales. */
 class DataStore {
   constructor(fb, notifications, activity){
-    this.fb = fb;
-    this.notifications = notifications;
-    this.activity = activity;
+    this.fb = fb; this.notifications = notifications; this.activity = activity;
     this.products = []; this.enquiries = []; this.orders = []; this.sales = [];
     this.farmers = []; this.customers = []; this.inventory = []; this.users = [];
-    this.activityLog = []; this.managerStock = []; this.farmerPurchases = [];
+    this.activityLog = []; this.farmerPurchases = [];
     this.cmsNotices = []; this.cmsBanners = []; this.cmsEvents = [];
-    this._onChange = null;   // set by App to trigger a re-render of the active page
-    this.onNewOrder = null;  // set by App: fires (order) => ... when a fresh order needs admin's attention
-    this.onNewSale = null;   // set by App: fires (sale) => ... when a fresh sale needs admin's attention
+    this.bags = []; this.ledger = []; this.recharges = [];
+    this._onChange = null;
+    this.onNewOrder = null;   // admin: a manager's new request arrived
+    this.onNewSale = null;    // admin: a manager recorded a sale
   }
   onChange(cb){ this._onChange = cb; }
   _notifyIfRelevant(pages){ if(this._onChange) this._onChange(pages); }
-
-  /** Find (or return null for) a manager's stock row for one product. */
-  stockFor(managerId, product){
-    return this.managerStock.find(m => m.managerId===managerId && m.product===product);
-  }
+  managers(){ return this.users.filter(u => u.role === 'manager'); }
+  bagsOf(managerId, status){ return this.bags.filter(b => b.managerId === managerId && (!status || b.status === status)); }
 
   attach(currentUser){
-    const db = this.fb.db;
+    const db = this.fb.db, isAdmin = currentUser.role === 'admin', uid = currentUser.uid;
+    const arr = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
+    const listen = (q, cb) => q.onSnapshot(cb, e => console.warn('Listener blocked:', e.code));
+    const scoped = name => isAdmin ? db.collection(name) : db.collection(name).where('managerId', '==', uid);
+    const seen = {};   // remembers each order/recharge status so we only notify on real changes
 
-    db.collection('products').onSnapshot(s=>{
-      this.products = s.docs.map(d=>({id:d.id,...d.data()}));
-      this._notifyIfRelevant(['products','dashboard','orders','sales']);
-    });
-
-    db.collection('enquiries').orderBy('createdAt','desc').onSnapshot(s=>{
-      const prev = this.enquiries.length;
-      this.enquiries = s.docs.map(d=>({id:d.id,...d.data()}));
-      if(prev && this.enquiries.length > prev && SettingsStore.get('notifEnquiry', true)){
-        this.notifications.push('New enquiry received', this.enquiries[0].customerName+' — '+this.enquiries[0].product);
-      }
+    listen(db.collection('products'), s => { this.products = arr(s); this._notifyIfRelevant(['products','dashboard','orders','sales','stock','bags']); });
+    listen(db.collection('enquiries'), s => {
+      const prev = this.enquiries.length; this.enquiries = Fmt.sortNew(arr(s));
+      if(prev && this.enquiries.length > prev && SettingsStore.get('notifEnquiry', true)) this.notifications.push('New enquiry received', (this.enquiries[0].customerName||'') + ' — ' + (this.enquiries[0].product||''));
       this._notifyIfRelevant(['enquiries','dashboard']);
     });
 
-    db.collection('orders').orderBy('createdAt','desc').onSnapshot(s=>{
-      const prev = this.orders.length;
-      this.orders = s.docs.map(d=>({id:d.id,...d.data()}));
-      if(prev && this.orders.length > prev && SettingsStore.get('notifOrder', true)){
-        this.notifications.push('New order placed', this.orders[0].product+' × '+this.orders[0].qty+' qtl');
-        if(currentUser.role==='admin' && this.orders[0].status==='placed' && this.onNewOrder) this.onNewOrder(this.orders[0]);
-      }
-      this._notifyIfRelevant(['orders','dashboard','sales']);
+    listen(scoped('orders'), s => {
+      this.orders = Fmt.sortNew(arr(s));
+      this.orders.forEach(o => {
+        const was = seen['o'+o.id], first = was === undefined; seen['o'+o.id] = o.status;
+        if(first && !this._ordersReady) return;
+        if(isAdmin && (first || was !== o.status) && o.status === 'requested'){
+          if(SettingsStore.get('notifOrder', true)) this.notifications.push('New stock request', `${o.managerName}: ${o.product} × ${o.bags||o.qty} ${o.bags?'bags':'qtl'}`);
+          if(this.onNewOrder) this.onNewOrder(o);
+        }
+        if(!isAdmin && !first && was !== o.status) this.notifications.push('Request ' + o.status, `${o.product}: now ${o.status}`);
+      });
+      this._ordersReady = true; this._notifyIfRelevant(['orders','dashboard','wallet','stock','reports']);
     });
 
-    db.collection('sales').orderBy('createdAt','desc').onSnapshot(s=>{
-      const prev = this.sales.length;
-      this.sales = s.docs.map(d=>({id:d.id,...d.data()}));
-      if(prev && this.sales.length > prev && currentUser.role==='admin' && this.sales[0].profitShare>0){
-        this.notifications.push('New sale recorded', `${this.sales[0].managerName} sold ${this.sales[0].qty} qtl ${this.sales[0].product} — your share ₹${this.sales[0].profitShare.toLocaleString('en-IN')}`);
+    listen(scoped('sales'), s => {
+      const prev = this.sales.length; this.sales = Fmt.sortNew(arr(s));
+      if(prev && this.sales.length > prev && isAdmin && this.sales[0].profitShare > 0){
+        this.notifications.push('New sale recorded', `${this.sales[0].managerName} — ${this.sales[0].invoiceNo||''} — your share ₹${Number(this.sales[0].profitShare).toLocaleString('en-IN')}`);
         if(this.onNewSale) this.onNewSale(this.sales[0]);
       }
-      this._notifyIfRelevant(['sales','dashboard','reports']);
+      this._notifyIfRelevant(['sales','dashboard','reports','managers','users']);
     });
-    db.collection('farmers').onSnapshot(s=>{ this.farmers = s.docs.map(d=>({id:d.id,...d.data()})); this._notifyIfRelevant(['farmers','purchases']); });
-    db.collection('customers').onSnapshot(s=>{ this.customers = s.docs.map(d=>({id:d.id,...d.data()})); this._notifyIfRelevant(['customers']); });
-    db.collection('inventory').onSnapshot(s=>{ this.inventory = s.docs.map(d=>({id:d.id,...d.data()})); this._notifyIfRelevant(['inventory','dashboard','purchases']); });
-    db.collection('managerStock').onSnapshot(s=>{ this.managerStock = s.docs.map(d=>({id:d.id,...d.data()})); this._notifyIfRelevant(['sales','dashboard']); });
-    db.collection('farmerPurchases').orderBy('createdAt','desc').onSnapshot(s=>{ this.farmerPurchases = s.docs.map(d=>({id:d.id,...d.data()})); this._notifyIfRelevant(['purchases']); });
-    db.collection('users').onSnapshot(s=>{ this.users = s.docs.map(d=>({id:d.id,...d.data()})); this._notifyIfRelevant(['users']); });
 
-    db.collection('cms_notices').orderBy('order','asc').onSnapshot(s=>{ this.cmsNotices = s.docs.map(d=>({id:d.id,...d.data()})); this._notifyIfRelevant(['website']); });
-    db.collection('cms_banners').orderBy('order','asc').onSnapshot(s=>{ this.cmsBanners = s.docs.map(d=>({id:d.id,...d.data()})); this._notifyIfRelevant(['website']); });
-    db.collection('cms_events').orderBy('order','asc').onSnapshot(s=>{ this.cmsEvents = s.docs.map(d=>({id:d.id,...d.data()})); this._notifyIfRelevant(['website']); });
+    listen(scoped('bags'), s => { this.bags = arr(s); this._notifyIfRelevant(['stock','bags','dashboard','orders','sales','users','reports']); });
+    listen(scoped('ledger'), s => { this.ledger = Fmt.sortNew(arr(s)); this._notifyIfRelevant(['wallet','dashboard','orders','users','reports']); });
+    listen(scoped('recharges'), s => {
+      this.recharges = Fmt.sortNew(arr(s));
+      this.recharges.forEach(r => {
+        const was = seen['r'+r.id], first = was === undefined; seen['r'+r.id] = r.status;
+        if(first && !this._rcReady) return;
+        if(isAdmin && first && r.status === 'pending') this.notifications.push('Wallet recharge to confirm', `${r.managerName}: ₹${Number(r.amount).toLocaleString('en-IN')} (Ref ${r.utr||'-'})`);
+        if(!isAdmin && !first && was !== r.status) this.notifications.push('Recharge ' + r.status, `₹${Number(r.amount).toLocaleString('en-IN')}`);
+      });
+      this._rcReady = true; this._notifyIfRelevant(['wallet','dashboard']);
+    });
 
-    db.collection('activity').orderBy('at','desc').limit(200).onSnapshot(s=>{
-      const prev = this.activityLog.length;
-      this.activityLog = s.docs.map(d=>({id:d.id,...d.data()}));
-      if(prev && this.activityLog.length > prev && this.activityLog[0].type==='login'
-         && currentUser.role==='admin' && SettingsStore.get('notifLogin', true)
-         && this.activityLog[0].uid !== currentUser.uid){
+    if(!isAdmin) return;   // everything below is admin-only data
+    listen(db.collection('farmers'), s => { this.farmers = arr(s); this._notifyIfRelevant(['farmers','purchases']); });
+    listen(db.collection('customers'), s => { this.customers = arr(s); this._notifyIfRelevant(['customers']); });
+    listen(db.collection('inventory'), s => { this.inventory = arr(s); this._notifyIfRelevant(['inventory','dashboard','purchases']); });
+    listen(db.collection('farmerPurchases'), s => { this.farmerPurchases = Fmt.sortNew(arr(s)); this._notifyIfRelevant(['purchases']); });
+    listen(db.collection('users'), s => { this.users = arr(s); this._notifyIfRelevant(['users','dashboard','wallet','reports','bags']); });
+    listen(db.collection('cms_notices').orderBy('order','asc'), s => { this.cmsNotices = arr(s); this._notifyIfRelevant(['website']); });
+    listen(db.collection('cms_banners').orderBy('order','asc'), s => { this.cmsBanners = arr(s); this._notifyIfRelevant(['website']); });
+    listen(db.collection('cms_events').orderBy('order','asc'), s => { this.cmsEvents = arr(s); this._notifyIfRelevant(['website']); });
+    listen(db.collection('activity').orderBy('at','desc').limit(200), s => {
+      const prev = this.activityLog.length; this.activityLog = arr(s);
+      if(prev && this.activityLog.length > prev && this.activityLog[0].type === 'login' && SettingsStore.get('notifLogin', true) && this.activityLog[0].uid !== currentUser.uid)
         this.notifications.push('Login activity', this.activityLog[0].message);
-      }
       this._notifyIfRelevant(['activity']);
     });
   }
@@ -89,10 +93,11 @@ class ActivityLogger {
   constructor(fb, getUser){ this.fb = fb; this.getUser = getUser; }
   async log(type, message){
     const user = this.getUser();
-    await this.fb.db.collection('activity').add({
-      type, message, uid: user ? user.uid : null, user: user ? user.name : 'unknown',
-      at: firebase.firestore.FieldValue.serverTimestamp()
-    });
+    try{
+      await this.fb.db.collection('activity').add({
+        type, message, uid: user ? user.uid : null, user: user ? user.name : 'unknown',
+        at: firebase.firestore.FieldValue.serverTimestamp()
+      });
+    }catch(e){ /* managers may not be allowed to write the audit log; never block their work on it */ }
   }
 }
-

@@ -48,11 +48,14 @@ class AuthController {
   }
 
   async login(){
-    const email = document.getElementById('loginEmail').value.trim();
+    let email = document.getElementById('loginEmail').value.trim();
+    // Managers sign in with their 10-digit mobile number; behind the scenes it maps to a hidden login email.
+    const digits = Phone.clean(email);
+    if(/^\d{10}$/.test(digits) && !email.includes('@')) email = digits + '@' + PW_RULES.MANAGER_EMAIL_DOMAIN;
     const password = document.getElementById('loginPassword').value;
     const errEl = document.getElementById('loginErr');
     errEl.style.display = 'none';
-    if(!email || !password){ this._showErr(errEl, 'Enter email and password.'); return; }
+    if(!email || !password){ this._showErr(errEl, 'Enter your email / mobile number and password.'); return; }
     try{
       this._restoring = false; // explicit login path — session-restore listener should stand down
       const cred = await this.app.fb.auth.signInWithEmailAndPassword(email, password);
@@ -102,6 +105,30 @@ class AuthController {
     this.app.store.onChange((pages) => { if(pages.includes(this.app.router.currentPage)) this.app.router.render(); });
     this.app.router.buildNav();
     this.app.router.navigate('dashboard');
+    if(this.app.currentUser.mustChangePassword) this.openForcePasswordChange();
+  }
+
+  /** First login with the temporary password the admin issued: the manager must choose his own. */
+  openForcePasswordChange(){
+    Modal.open(`<h3>Set your own password</h3>
+      <p class="muted">You signed in with a temporary password. Please choose a new one (at least 6 characters) before you continue.</p>
+      <div class="field"><label>New password</label><input id="npw1" type="password" autocomplete="new-password"></div>
+      <div class="field"><label>Repeat new password</label><input id="npw2" type="password" autocomplete="new-password"></div>
+      <button class="btn btn-primary" style="width:100%" onclick="App.auth.saveNewPassword()">Save & Continue</button>
+      <div class="err" id="npwErr"></div>`);
+  }
+  async saveNewPassword(){
+    const a = document.getElementById('npw1').value, b = document.getElementById('npw2').value, err = document.getElementById('npwErr');
+    if(a.length < 6){ this._showErr(err, 'Use at least 6 characters.'); return; }
+    if(a !== b){ this._showErr(err, 'The two passwords do not match.'); return; }
+    try{
+      await this.app.fb.auth.currentUser.updatePassword(a);
+      await this.app.fb.db.collection('users').doc(this.app.currentUser.uid).update({ mustChangePassword: false });
+      this.app.currentUser.mustChangePassword = false;
+      Modal.close();
+    }catch(e){
+      this._showErr(err, e.code === 'auth/requires-recent-login' ? 'Please log out, sign in again and retry.' : e.message);
+    }
   }
 
   logout(){
