@@ -6,7 +6,11 @@ class ERPApplication {
     this.notifications = new NotificationCenter();
     this.activity = new ActivityLogger(this.fb, () => this.currentUser);
     this.store = new DataStore(this.fb, this.notifications, this.activity);
-    this.stock = new StockService(this.fb.db);
+    this.stock = new StockService(this.fb.db);   // legacy (farmer-purchase stock)
+    this.wallet = new WalletService(this);
+    this.bags = new BagService(this);
+    this.sales = new SaleService(this);
+    this.reports = new ReportService(this);
     this.auth = new AuthController(this);
     this.router = new Router(this);
 
@@ -14,6 +18,9 @@ class ERPApplication {
       dashboard: new DashboardPage(this),
       enquiries: new EnquiriesPage(this),
       orders: new OrdersPage(this),
+      wallet: new WalletPage(this),
+      stock: new StockPage(this),
+      bags: new BagsPage(this),
       sales: new SalesPage(this),
       products: new ProductsPage(this),
       purchases: new PurchasesPage(this),
@@ -34,7 +41,7 @@ class ERPApplication {
     this.store.onNewSale = (sale) => {
       if(sale.profitShare > 0){
         Modal.open(`<h3>${Icons.svg('banknote',18)} New Sale</h3>
-          <p style="font-size:15px;line-height:1.6"><b>${sale.managerName}</b> sold <b>${sale.qty} quintal</b> of <b>${sale.product}</b> @ ₹${sale.sellRate}/qtl.<br>Your 20% share: <b>₹${sale.profitShare.toLocaleString('en-IN')}</b></p>
+          <p style="font-size:15px;line-height:1.6"><b>${Fmt.esc(sale.managerName)}</b> sold <b>${sale.bags||''} bags (${sale.qty} qtl)</b> of <b>${Fmt.esc(sale.product)}</b> — invoice ${Fmt.esc(sale.invoiceNo||'')}.<br>Your ${PW_RULES.SHARE_PCT}% share: <b>₹${Number(sale.profitShare).toLocaleString('en-IN')}</b> (credited automatically)</p>
           <button class="btn btn-primary" style="width:100%" onclick="Modal.close()">OK</button>`);
       }
     };
