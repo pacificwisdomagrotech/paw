@@ -1,0 +1,24 @@
+/* PW ERP v2 additions — wallet, QR scanner, invoices, reports */
+.pos{color:#0a7a3d;font-weight:600}.neg{color:#c0392b;font-weight:600}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px dashed rgba(120,120,120,.25);font-size:14px}
+.kv:last-child{border-bottom:0}.kv span{color:var(--muted,#667)}.kv b{text-align:right}
+.kv-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:2px 24px}
+.notice-bar{background:#fff7e0;border:1px solid #f1dca0;color:#5a4300;padding:10px 14px;border-radius:10px;margin:12px 0;font-size:14px}
+.notice-bar.err{background:#fdecea;border-color:#f3b8b1;color:#8a1f12}
+.codes{display:flex;flex-wrap:wrap;gap:6px}
+.codechip{display:inline-flex;align-items:center;gap:6px;background:var(--p-soft,#e3f3ea);color:var(--p,#0a6b3a);border-radius:20px;padding:4px 10px;font:600 12px/1.2 'JetBrains Mono',monospace}
+.codechip a{cursor:pointer;color:#c0392b;font-weight:700}
+.check{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.4;margin-top:8px}
+.check input{width:auto;margin-top:3px}
+.timeline{padding-left:18px;line-height:1.8;font-size:14px}
+/* QR scanner overlay */
+.scan-bg{position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:9999;display:grid;place-items:center;padding:12px}
+.scan-box{background:#fff;color:#111;border-radius:16px;width:100%;max-width:440px;max-height:96vh;overflow:auto;padding:14px}
+.scan-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.scan-video{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:4/3}
+.scan-video video{width:100%;height:100%;object-fit:cover}
+.scan-frame{position:absolute;inset:18% 18%;border:3px solid rgba(255,255,255,.85);border-radius:14px;box-shadow:0 0 0 999px rgba(0,0,0,.25)}
+.scan-msg{margin:10px 0;padding:8px 10px;border-radius:8px;background:#eef1ef;font-size:14px}
+.scan-msg.ok{background:#e1f5e8;color:#0a6b3a}.scan-msg.err{background:#fdecea;color:#8a1f12}
+.scan-manual{display:flex;gap:8px}.scan-manual input{flex:1}
+.scan-log{margin-top:8px;max-height:120px;overflow:auto;font-size:12.5px}.scan-log .ok{color:#0a6b3a}.scan-log .err{color:#a1281b}
