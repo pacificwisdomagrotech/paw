@@ -9,7 +9,7 @@ class Router {
       {id:'orders', label:'Stock Requests', icon:'clipboard-list', roles:['admin','manager']},
       {id:'wallet', label:'Wallet', icon:'wallet', roles:['admin','manager']},
       {id:'stock', label:'My Stock (scan bags)', icon:'package', roles:['manager']},
-      {id:'bags', label:'Warehouse Bags (QR)', icon:'scan-line', roles:['admin']},
+      {id:'bags', label:'Bags & Traceability', icon:'scan-line', roles:['admin']},
       {id:'sales', label:'Sales & Invoices', icon:'receipt', roles:['admin','manager']},
     ]},
     {section:'Admin', items:[

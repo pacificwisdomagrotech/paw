@@ -3,7 +3,7 @@
    Change business numbers ONLY in PW_RULES below.
    ============================================================================= */
 const PW_RULES = {
-  FEE_PCT: 3,          // % of goods amount, charged to manager on top, credited to admin when bags are issued
+  FEE_PCT: 3,          // % of goods amount, charged to manager on top, credited to admin when the order is issued
   SHARE_PCT: 20,       // % of (selling price - purchase price) per bag, credited to admin on every sale
   MANAGER_EMAIL_DOMAIN: 'mgr.pwagrotech.com', // managers log in with mobile number; this builds their hidden login email
   ADMIN_UPI: '',       // e.g. 'name@bank' — shown to managers on the recharge screen (optional)
@@ -168,6 +168,13 @@ class WalletService {
 }
 
 /* ---------------------------- BAGS (QR traceability) ---------------------------- */
+/** Pending-scan maths: an issued order is "open" until the manager has scanned all of its bags. */
+class OrderCalc {
+  static left(o){ return o.status === 'issued' ? Math.max(0, Number(o.bags||0) - Number(o.receivedBags||0)) : 0; }
+  static pending(orders, managerId){ return orders.filter(o => !managerId || o.managerId === managerId).reduce((a,o) => a + OrderCalc.left(o), 0); }
+  static open(orders, managerId){ return orders.filter(o => o.managerId === managerId && OrderCalc.left(o) > 0); }
+}
+
 class BagService {
   constructor(app){ this.app = app; }
   get db(){ return this.app.fb.db; }
@@ -177,48 +184,47 @@ class BagService {
   }
   async get(code){ const id = await BagService.idFor(code); const s = await this.db.collection('bags').doc(id).get(); return s.exists ? { id, ...s.data() } : null; }
 
-  /** Admin: put one pre-printed bag QR into the warehouse registry. */
-  async registerOne(code, product, lot){
-    code = String(code).trim(); const id = await BagService.idFor(code);
-    const ref = this.db.collection('bags').doc(id);
-    if((await ref.get()).exists) throw new Error('Already registered');
-    await ref.set({ code, product: product.name, productId: product.id, weightKg: Rates.bagKg(product), lot: lot||'', status:'warehouse', createdAt: WalletService.stamp(), registeredBy: this.app.currentUser.name });
-    return 'Registered in warehouse';
-  }
-
-  /** Admin: issue scanned bags to a manager. Debits wallet (goods + 3% fee) and flips every bag to "issued" in ONE transaction. */
-  async issue(order, bagIds){
-    const app = this.app, db = this.db, rate = Number(order.rate);
+  /** Admin: hand over the bags. The admin scans nothing. Wallet money (goods + 3% fee) moves in ONE transaction. */
+  async issueOrder(order){
+    const app = this.app, db = this.db;
+    if(order.status !== 'approved') throw new Error('Order is no longer in Approved state.');
     const bal = await app.wallet.freshBalance(order.managerId);
     if(bal + 0.001 < order.requiredWallet) throw new Error(`Manager wallet is ${Fmt.inr(bal)} — needs ${Fmt.inr(order.requiredWallet)}.`);
-    if(bagIds.length !== order.bags) throw new Error(`Need exactly ${order.bags} bags, got ${bagIds.length}.`);
-    const bagRefs = bagIds.map(id => db.collection('bags').doc(id)), oref = db.collection('orders').doc(order.id);
+    const oref = db.collection('orders').doc(order.id), m = { id: order.managerId, name: order.managerName };
     await db.runTransaction(async tx => {
       const os = await tx.get(oref);
       if(!os.exists || os.data().status !== 'approved') throw new Error('Order is no longer in Approved state.');
-      const snaps = await Promise.all(bagRefs.map(r => tx.get(r)));
-      let kg = 0;
-      snaps.forEach(s => { const b = s.data(); if(!s.exists || b.status !== 'warehouse' || b.product !== order.product) throw new Error('A scanned bag is not available in warehouse.'); kg += Number(b.weightKg||0); });
-      const qtl = kg/100, base = Money.r2(qtl*rate), fee = Money.r2(base*PW_RULES.FEE_PCT/100), m = { id: order.managerId, name: order.managerName };
-      bagRefs.forEach(r => tx.update(r, { status:'issued', managerId: order.managerId, managerName: order.managerName, orderId: order.id, costRate: rate, issuedAt: WalletService.stamp() }));
-      tx.set(db.collection('ledger').doc(), app.wallet.entry(m, 'goods', -base, base, `${order.product} × ${order.bags} bags (${qtl} qtl @ ${Fmt.inr(rate)})`, {type:'order', id:order.id}));
-      tx.set(db.collection('ledger').doc(), app.wallet.entry(m, 'fee', -fee, fee, `${PW_RULES.FEE_PCT}% service fee on ${Fmt.inr(base)}`, {type:'order', id:order.id}));
-      tx.update(oref, { status:'issued', issuedAt: WalletService.stamp(), issuedKg: kg, baseAmount: base, feeAmount: fee, bagIds });
+      tx.set(db.collection('ledger').doc(), app.wallet.entry(m, 'goods', -order.baseAmount, order.baseAmount, `${order.product} × ${order.bags} bags (${Money.r2(order.bags*order.kgPerBag/100)} qtl @ ${Fmt.inr(order.rate)})`, {type:'order', id:order.id}));
+      tx.set(db.collection('ledger').doc(), app.wallet.entry(m, 'fee', -order.feeAmount, order.feeAmount, `${PW_RULES.FEE_PCT}% service fee on ${Fmt.inr(order.baseAmount)}`, {type:'order', id:order.id}));
+      tx.update(oref, { status:'issued', issuedAt: WalletService.stamp(), receivedBags: 0 });
     });
   }
 
-  /** Manager: scan an issued bag to take it into his own warehouse stock. */
-  async receive(code){
-    const u = this.app.currentUser, id = await BagService.idFor(code), ref = this.db.collection('bags').doc(id);
-    let s;
-    try{ s = await ref.get(); }catch(e){ throw new Error('This bag is not issued to you.'); }
-    if(!s.exists) throw new Error('Unknown bag — not registered.');
-    const b = s.data();
-    if(b.managerId !== u.uid) throw new Error('This bag is not issued to you.');
-    if(b.status === 'stock') throw new Error('Already in your stock.');
-    if(b.status !== 'issued') throw new Error('Bag status is ' + b.status + '.');
-    await ref.update({ status:'stock', receivedAt: WalletService.stamp() });
-    return `${b.product} · ${b.weightKg} kg received into stock`;
+  /** Manager: scan ONE bag of an issued order straight into his own stock. The bag's product, weight and cost
+   *  come from the order, never from the manager. A QR can be registered only once, ever. */
+  async receiveOne(orderId, code){
+    const u = this.app.currentUser, db = this.db; code = String(code||'').trim();
+    if(!code) throw new Error('Empty code.');
+    const id = await BagService.idFor(code), bref = db.collection('bags').doc(id), oref = db.collection('orders').doc(orderId);
+    let msg = '';
+    try{
+      await db.runTransaction(async tx => {
+        const os = await tx.get(oref); if(!os.exists) throw new Error('Order not found.');
+        const o = os.data(), got = Number(o.receivedBags||0);
+        if(o.managerId !== u.uid || o.status !== 'issued') throw new Error('This order is not open for scanning.');
+        if(got >= o.bags) throw new Error(`All ${o.bags} bags of this order are already scanned.`);
+        const bs = await tx.get(bref);
+        if(bs.exists){ const b = bs.data(); throw new Error(b.managerId !== u.uid ? 'This QR is already registered with another manager.' : (b.status === 'sold' ? 'This bag was already sold.' : 'Already scanned into your stock.')); }
+        tx.set(bref, { code, product: o.product, productId: o.productId||'', weightKg: Number(o.kgPerBag), costRate: Number(o.rate), status:'stock',
+          managerId: u.uid, managerName: u.name, orderId, receivedAt: WalletService.stamp(), createdAt: WalletService.stamp() });
+        tx.update(oref, { receivedBags: got + 1 });
+        msg = `${o.product} · ${o.kgPerBag} kg — ${got + 1} of ${o.bags} scanned`;
+      });
+    }catch(e){
+      if(e.code === 'permission-denied') throw new Error('This QR is already registered with another order/manager.');
+      throw e;
+    }
+    return msg;
   }
 }
 
@@ -333,6 +339,7 @@ class ReportService {
     const orders = Fmt.sortNew(st.orders.filter(o => o.managerId === managerId && this._in(o.createdAt, from, to)));
     const bags = st.bags.filter(b => b.managerId === managerId), by = {};
     bags.forEach(b => { const r = by[b.product] = by[b.product] || { issued:0, stock:0, sold:0, kg:0 }; r[b.status] = (r[b.status]||0) + 1; if(b.status === 'stock') r.kg += Number(b.weightKg||0); });
+    st.orders.filter(o => o.managerId === managerId && OrderCalc.left(o) > 0).forEach(o => { const r = by[o.product] = by[o.product] || { issued:0, stock:0, sold:0, kg:0 }; r.issued += OrderCalc.left(o); });
     const tot = k => sales.reduce((a,s) => a + Number(s[k]||0), 0);
     return { title: 'Manager Consolidated Report', subtitle: `${m.name} — ${this._label(from,to)}`, file: 'Manager-' + (m.name||'').replace(/\s+/g,'-'),
       summary: [['Opening wallet balance', Fmt.inr(L.opening)], ['Recharges received', Fmt.inr(sum('recharge'))], ['Goods purchased', Fmt.inr(-sum('goods'))], [`Service fee (${PW_RULES.FEE_PCT}%)`, Fmt.inr(-sum('fee'))],
@@ -341,7 +348,7 @@ class ReportService {
       tables: [
         { name:'Wallet ledger', head:['Date','Type','Details','Debit (Rs.)','Credit (Rs.)','Balance (Rs.)'], rows: L.rows.map(r => [r[0],r[1],r[2],r[3],r[4],r[5]]) },
         { name:'Orders / requests', head:['Date','Product','Bags','Qtl','Goods (Rs.)','Fee (Rs.)','Status'], rows: orders.map(o => [Fmt.date(o.createdAt), o.product, o.bags||'-', o.qty||'-', o.baseAmount||o.totalAmount||'', o.feeAmount||'', o.status]) },
-        { name:'Stock by product (now)', head:['Product','Awaiting receipt (bags)','In stock (bags)','In stock (Qtl)','Sold (bags)'], rows: Object.keys(by).map(p => [p, by[p].issued, by[p].stock, Money.r2(by[p].kg/100), by[p].sold]) },
+        { name:'Stock by product (now)', head:['Product','Awaiting scan (bags)','In stock (bags)','In stock (Qtl)','Sold (bags)'], rows: Object.keys(by).map(p => [p, by[p].issued, by[p].stock, Money.r2(by[p].kg/100), by[p].sold]) },
         { name:'Sales', head:['Invoice','Date','Customer','Product','Bags','Qtl','Rate/Qtl','Amount','Cost','Profit','Admin share'], rows: sales.map(s => [s.invoiceNo||'-', Fmt.date(s.createdAt), s.customerName||'-', s.product, s.bags||'-', s.qty, s.sellRate, s.amount||'', s.costAmount||'', s.profit, s.profitShare]) }
       ] };
   }
@@ -351,18 +358,19 @@ class ReportService {
     const sales = Fmt.sortNew(st.sales.filter(s => this._in(s.createdAt, from, to)));
     const mgrs = st.users.filter(u => u.role === 'manager');
     const mrows = mgrs.map(m => { const ms = sales.filter(s => s.managerId === m.id), mb = st.bags.filter(b => b.managerId === m.id);
-      return [m.name, m.mobile||'', Money.r2(this.app.wallet.balance(m.id)), mb.filter(b => b.status === 'issued').length, mb.filter(b => b.status === 'stock').length, mb.filter(b => b.status === 'sold').length,
+      return [m.name, m.mobile||'', Money.r2(this.app.wallet.balance(m.id)), OrderCalc.pending(st.orders, m.id), mb.filter(b => b.status === 'stock').length, mb.filter(b => b.status === 'sold').length,
         Money.r2(ms.reduce((a,s) => a + Number(s.amount||0),0)), Money.r2(ms.reduce((a,s) => a + Number(s.profit||0),0)), Money.r2(ms.reduce((a,s) => a + Number(s.profitShare||0),0))]; });
-    const bags = {}; st.bags.forEach(b => { const r = bags[b.product] = bags[b.product] || { warehouse:0, issued:0, stock:0, sold:0 }; r[b.status]++; });
+    const bags = {}; st.bags.forEach(b => { const r = bags[b.product] = bags[b.product] || { issued:0, stock:0, sold:0 }; r[b.status]++; });
+    st.orders.filter(o => OrderCalc.left(o) > 0).forEach(o => { const r = bags[o.product] = bags[o.product] || { issued:0, stock:0, sold:0 }; r.issued += OrderCalc.left(o); });
     const fee = sum('fee','adminCredit'), share = sum('profit_share','adminCredit');
     return { title: 'Admin Consolidated Report', subtitle: `Pacific Wisdom Agrotech — ${this._label(from,to)}`, file: 'Admin-Consolidated',
       summary: [['Cash received (manager recharges)', Fmt.inr(sum('recharge'))], ['Goods issued to managers', Fmt.inr(sum('goods','adminCredit'))], [`Service fee income (${PW_RULES.FEE_PCT}%)`, Fmt.inr(fee)], [`Profit share income (${PW_RULES.SHARE_PCT}%)`, Fmt.inr(share)],
         ['Total admin earnings (fee + share)', Fmt.inr(fee + share)], ['Managers', String(mgrs.length)], ['Total manager wallet balance', Fmt.inr(mgrs.reduce((a,m) => a + this.app.wallet.balance(m.id), 0))],
         ['Manager sales (invoiced)', Fmt.inr(sales.reduce((a,s) => a + Number(s.amount||0),0))], ['Manager gross profit', Fmt.inr(sales.reduce((a,s) => a + Number(s.profit||0),0))],
-        ['Bags in warehouse', String(st.bags.filter(b => b.status === 'warehouse').length)], ['Bags with managers (issued + stock)', String(st.bags.filter(b => b.status === 'issued' || b.status === 'stock').length)], ['Bags sold (all time)', String(st.bags.filter(b => b.status === 'sold').length)]],
+        ['Bags issued, awaiting manager scan', String(OrderCalc.pending(st.orders))], ['Bags in managers\' stock', String(st.bags.filter(b => b.status === 'stock').length)], ['Bags sold (all time)', String(st.bags.filter(b => b.status === 'sold').length)]],
       tables: [
         { name:'Managers overview', head:['Manager','Mobile','Wallet (Rs.)','Awaiting (bags)','In stock (bags)','Sold (bags)','Sales (Rs.)','Profit (Rs.)','Admin share (Rs.)'], rows: mrows },
-        { name:'Warehouse bags by product', head:['Product','Warehouse','Issued (not received)','With managers','Sold'], rows: Object.keys(bags).map(p => [p, bags[p].warehouse, bags[p].issued, bags[p].stock, bags[p].sold]) },
+        { name:'Bags by product', head:['Product','Awaiting manager scan','In managers\' stock','Sold'], rows: Object.keys(bags).map(p => [p, bags[p].issued, bags[p].stock, bags[p].sold]) },
         { name:'All transactions', head:['Date','Manager','Type','Details','Debit (Rs.)','Credit (Rs.)'], rows: this._ledgerRows(st.ledger, from, to, true).rows.map(r => r.slice(0,6)) },
         { name:'All sales', head:['Invoice','Date','Manager','Customer','Product','Bags','Qtl','Amount','Profit','Admin share'], rows: sales.map(s => [s.invoiceNo||'-', Fmt.date(s.createdAt), s.managerName, s.customerName||'-', s.product, s.bags||'-', s.qty, s.amount||'', s.profit, s.profitShare]) }
       ] };
