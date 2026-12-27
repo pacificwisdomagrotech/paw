@@ -4,7 +4,7 @@ class DashboardPage extends Page {
   _manager(){
     const uid = this.user.uid, st = this.store, bal = this.app.wallet.balance(uid), bags = st.bags;
     const mySales = st.sales.filter(s => s.managerId === uid), today = Fmt.today(), todaySales = mySales.filter(s => { const d = Fmt.ts(s.createdAt); return d && Fmt.key(d) === today; });
-    const approved = st.orders.filter(o => o.managerId === uid && o.status === 'approved'), issued = bags.filter(b => b.status === 'issued').length;
+    const approved = st.orders.filter(o => o.managerId === uid && o.status === 'approved'), issued = OrderCalc.pending(st.orders, uid);
     const recent = st.ledger.slice(0, 6);
     return `
     <div class="grid cards">
@@ -14,7 +14,7 @@ class DashboardPage extends Page {
       ${this._stat('trending-up', Fmt.inr(mySales.reduce((a,s) => a + Number(s.profit||0) - Number(s.profitShare||0), 0)), 'My profit (after admin share)', 'sales')}
     </div>
     ${approved.map(o => `<div class="notice-bar" style="margin-top:14px">Approved: <b>${Fmt.esc(o.product)} × ${o.bags} bags</b> — keep <b>${Fmt.inr(o.requiredWallet)}</b> in wallet ${bal + 0.001 >= o.requiredWallet ? '✔ ready' : '(add ' + Fmt.inr(o.requiredWallet - bal) + ')'}</div>`).join('')}
-    ${issued ? `<div class="notice-bar" style="margin-top:14px"><b>${issued} bags</b> were issued to you — open <a onclick="App.router.navigate('stock')" style="cursor:pointer;text-decoration:underline">My Stock</a> and scan them in.</div>` : ''}
+    ${issued ? `<div class="notice-bar" style="margin-top:14px"><b>${issued} bags</b> are waiting for you — open <a onclick="App.router.navigate('stock')" style="cursor:pointer;text-decoration:underline">My Stock</a> and scan each bag's QR.</div>` : ''}
     <div class="section-title" style="margin:18px 0 8px">Recent wallet activity</div>
     <div class="table-wrap"><table><thead><tr><th>When</th><th>Details</th><th>Amount</th></tr></thead><tbody>
       ${recent.map(e => `<tr><td>${Fmt.date(e.createdAt)}</td><td>${Fmt.esc(e.note)}</td><td class="${e.amount<0?'neg':'pos'}">${e.amount<0?'−':'+'}${Fmt.inr(Math.abs(e.amount))}</td></tr>`).join('') || `<tr><td colspan="3">${this.emptyState('wallet','No wallet activity yet.')}</td></tr>`}</tbody></table></div>`;
@@ -30,7 +30,7 @@ class DashboardPage extends Page {
       ${this._stat('clipboard-list', pendOrders, 'Requests to approve', 'orders')}
       ${this._stat('truck', toIssue, 'Funded — ready to issue', 'orders')}
       ${this._stat('wallet', pendRc, 'Recharges to confirm', 'wallet')}
-      ${this._stat('package', st.bags.filter(b => b.status === 'warehouse').length, 'Bags in warehouse', 'bags')}
+      ${this._stat('scan-line', OrderCalc.pending(st.orders), 'Bags issued, not yet scanned', 'bags')}
       ${this._stat('percent', Fmt.inr(earn('fee')), PW_RULES.FEE_PCT + '% fee earned', 'wallet')}
       ${this._stat('hand-coins', Fmt.inr(earn('profit_share')), PW_RULES.SHARE_PCT + '% profit share earned', 'sales')}
       ${this._stat('users', mgrs.length, 'Managers', 'users')}

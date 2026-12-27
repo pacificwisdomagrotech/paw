@@ -8,7 +8,7 @@ class UsersPage extends Page {
         <td>${Fmt.esc(u.mobile || u.phone || '-')}<div class="muted" style="font-size:11px">${u.mustChangePassword ? 'temp password pending' : 'password set'}</div></td>
         <td>${u.aadhaar ? Aadhaar.mask(u.aadhaar) : '-'}</td>
         <td class="${bal < 0 ? 'neg' : ''}"><b>${Fmt.inr(bal)}</b></td>
-        <td>${mb.filter(b => b.status === 'stock').length} <span class="muted">(+${mb.filter(b => b.status === 'issued').length} pending)</span></td>
+        <td>${mb.filter(b => b.status === 'stock').length} <span class="muted">(+${OrderCalc.pending(this.store.orders, u.id)} to scan)</span></td>
         <td>${Fmt.inr(profit)}<div class="muted" style="font-size:11px">share ${Fmt.inr(share)}</div></td>
         <td style="white-space:nowrap">
           <button class="btn btn-secondary btn-small" onclick="App.pages.users.openDetail('${u.id}')">View</button>
@@ -80,7 +80,7 @@ class UsersPage extends Page {
     const u = this.store.users.find(x => x.id === id), bal = this.app.wallet.balance(id), mb = this.store.bagsOf(id), led = this.store.ledger.filter(e => e.managerId === id).slice(0, 8);
     Modal.open(`<h3>${Fmt.esc(u.name)}</h3>
       <div class="kv"><span>Mobile (login)</span><b>${Fmt.esc(u.mobile||'-')}</b></div><div class="kv"><span>Aadhaar</span><b>${Fmt.esc(Aadhaar.pretty(u.aadhaar||''))}</b></div><div class="kv"><span>Date of birth</span><b>${Fmt.esc(u.dob||'-')}</b></div>
-      <div class="kv"><span>Wallet</span><b>${Fmt.inr(bal)}</b></div><div class="kv"><span>Bags: pending / stock / sold</span><b>${mb.filter(b => b.status==='issued').length} / ${mb.filter(b => b.status==='stock').length} / ${mb.filter(b => b.status==='sold').length}</b></div>
+      <div class="kv"><span>Wallet</span><b>${Fmt.inr(bal)}</b></div><div class="kv"><span>Bags: to scan / stock / sold</span><b>${OrderCalc.pending(this.store.orders, id)} / ${mb.filter(b => b.status==='stock').length} / ${mb.filter(b => b.status==='sold').length}</b></div>
       <div class="section-title" style="margin-top:10px">Latest wallet entries</div>
       ${led.map(e => `<div class="kv"><span>${Fmt.date(e.createdAt)} · ${Fmt.esc(e.note)}</span><b class="${e.amount<0?'neg':'pos'}">${e.amount<0?'−':'+'}${Fmt.inr(Math.abs(e.amount))}</b></div>`).join('') || '<p class="muted">No entries.</p>'}
       <div class="row" style="margin-top:12px"><button class="btn btn-secondary" onclick="App.pages.users.report('${id}','pdf')">PDF report</button><button class="btn btn-secondary" onclick="App.pages.users.report('${id}','xlsx')">Excel report</button><button class="btn btn-primary" onclick="Modal.close()">Close</button></div>`);

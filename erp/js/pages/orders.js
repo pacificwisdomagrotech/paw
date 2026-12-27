@@ -15,23 +15,23 @@ class OrdersPage extends Page {
       const bal = this.app.wallet.balance(o.managerId), need = Number(o.requiredWallet||0), funded = bal + 0.001 >= need;
       let wal = '-';
       if(o.status === 'approved') wal = `Needs ${Fmt.inr(need)}<div class="muted" style="font-size:11px">Wallet ${Fmt.inr(bal)} ${funded ? '✔ funded' : '— short ' + Fmt.inr(need - bal)}</div>`;
-      else if(o.status === 'issued') wal = `Paid ${Fmt.inr(Number(o.baseAmount||0) + Number(o.feeAmount||0))}<div class="muted" style="font-size:11px">goods ${Fmt.inr(o.baseAmount)} + fee ${Fmt.inr(o.feeAmount)}</div>`;
+      else if(o.status === 'issued') wal = `Paid ${Fmt.inr(Number(o.baseAmount||0) + Number(o.feeAmount||0))}<div class="muted" style="font-size:11px">goods ${Fmt.inr(o.baseAmount)} + fee ${Fmt.inr(o.feeAmount)}</div><div style="font-size:11px;font-weight:600;color:${OrderCalc.left(o) ? '#b26a00' : '#0a7a3d'}">Scanned ${o.receivedBags||0} / ${o.bags}${OrderCalc.left(o) ? '' : ' ✔'}</div>`;
       let act = '';
       if(isAdmin){
         if(o.status === 'requested' || o.status === 'placed') act = `<button class="btn btn-primary btn-small" onclick="App.pages.orders.openApprove('${o.id}')">Review</button>`;
-        if(o.status === 'approved') act = `<button class="btn btn-primary btn-small" ${funded ? '' : 'disabled style="opacity:.5"'} onclick="App.pages.orders.openIssue('${o.id}')">Issue bags</button>`;
+        if(o.status === 'approved') act = `<button class="btn btn-primary btn-small" ${funded ? '' : 'disabled style="opacity:.5"'} onclick="App.pages.orders.openIssue('${o.id}')">Hand over bags</button>`;
         if(o.status === 'approved' && !funded) act += ` <button class="btn btn-secondary btn-small" onclick="App.pages.orders.remind('${o.id}')">Remind</button>`;
       } else {
         if(o.status === 'requested') act = `<button class="btn btn-danger btn-small" onclick="App.pages.orders.cancel('${o.id}')">Cancel</button>`;
         if(o.status === 'approved') act = `<button class="btn btn-primary btn-small" onclick="App.router.navigate('wallet')">${funded ? 'Wallet ready ✔' : 'Add money'}</button>`;
-        if(o.status === 'issued') act = `<button class="btn btn-secondary btn-small" onclick="App.router.navigate('stock')">Receive bags</button>`;
+        if(o.status === 'issued') act = OrderCalc.left(o) ? `<button class="btn btn-primary btn-small" onclick="App.pages.stock.startReceive('${o.id}')">Scan bags (${OrderCalc.left(o)} left)</button>` : '<span class="badge b-completed">All scanned ✔</span>';
       }
       return `<tr><td>${Fmt.esc(o.product)}</td><td>${this._unit(o)}</td>
         <td>${o.rate ? Fmt.inr(o.rate) + '/qtl' : (o.adminRate ? Fmt.inr(o.adminRate) + '/qtl' : '-')}</td><td>${wal}</td>
         ${isAdmin ? `<td>${Fmt.esc(o.managerName)}</td>` : ''}<td>${this._badge(o)}</td><td style="white-space:nowrap">${act}</td></tr>`;
     }).join('');
     return `
-    <div class="page-head"><p>${isAdmin ? 'A manager asks for a product → you approve with the wallet amount (goods + ' + PW_RULES.FEE_PCT + '%) → once his wallet shows it, scan and issue the bags.' : 'Ask for a product. After approval, keep the shown amount in your wallet; the admin then issues the bags to you.'}</p>
+    <div class="page-head"><p>${isAdmin ? 'A manager asks for a product → you approve with the wallet amount (goods + ' + PW_RULES.FEE_PCT + '%) → once his wallet shows it, hand over the bags. The manager scans each bag himself.' : 'Ask for a product. After approval, keep the shown amount in your wallet. When the admin hands over the bags, scan the QR of each bag here to put it in your stock.'}</p>
       ${!isAdmin ? `<button class="btn btn-primary btn-small" onclick="App.pages.orders.openModal()">${Icons.svg('plus',15)} New Request</button>` : ''}</div>
     ${this.searchInput('Search requests…')}
     <div class="table-wrap"><table><thead><tr><th>Product</th><th>Quantity</th><th>Cost rate</th><th>Wallet</th>${isAdmin ? '<th>Manager</th>' : ''}<th>Status</th><th></th></tr></thead>
@@ -112,63 +112,23 @@ class OrdersPage extends Page {
     WhatsAppService.open(o.managerPhone, `Namaste ${o.managerName} ji,\nAapki approved request (${o.product} × ${o.bags} bags) ke liye wallet mein Rs. ${Number(o.requiredWallet).toLocaleString('en-IN')} chahiye. Abhi wallet mein Rs. ${bal.toLocaleString('en-IN')} hai. Kripya Rs. ${Money.r2(o.requiredWallet - bal).toLocaleString('en-IN')} aur recharge karein.`);
   }
 
-  /* ---------------- admin: issue bags ---------------- */
+  /* ---------------- admin: hand over (no scanning by admin) ---------------- */
   openIssue(id){
-    const o = this.store.orders.find(x => x.id === id); this._is = { order: o, items: [] };
-    Modal.open(`<h3>Issue bags — ${Fmt.esc(o.managerName)}</h3>
-      <p><b>${Fmt.esc(o.product)}</b> × <b>${o.bags}</b> bags · wallet debit ${Fmt.inr(Number(o.baseAmount) + Number(o.feeAmount))} (goods ${Fmt.inr(o.baseAmount)} + fee ${Fmt.inr(o.feeAmount)})</p>
-      <p class="muted">Scan the QR of every bag you hand over. This is what makes each bag traceable to this manager.</p>
-      <div class="row"><button class="btn btn-primary btn-small" onclick="App.pages.orders.scan()">${Icons.svg('scan-line',14)} Scan bags</button>
-        <button class="btn btn-secondary btn-small" onclick="App.pages.orders.autoPick()">Auto-pick</button></div>
-      <div class="field" style="margin-top:10px"><label>Or paste codes (one per line)</label><textarea id="isPaste" rows="2"></textarea></div>
-      <button class="btn btn-secondary btn-small" onclick="App.pages.orders.pasteCodes()">Add pasted codes</button>
-      <div class="section-title" style="margin-top:14px">Selected: <span id="isCount"></span></div><div id="isList" class="codes"></div>
-      <div class="row" style="margin-top:14px"><button class="btn btn-ghost" onclick="Modal.close()">Cancel</button><button class="btn btn-primary" id="isGo" onclick="App.pages.orders.confirmIssue()">Issue & debit wallet</button></div>
-      <div class="err" id="isErr"></div>`);
-    this._paintIssue();
+    const o = this.store.orders.find(x => x.id === id), bal = this.app.wallet.balance(o.managerId);
+    Modal.open(`<h3>Hand over bags — ${Fmt.esc(o.managerName)}</h3>
+      <p><b>${Fmt.esc(o.product)}</b> × <b>${o.bags}</b> bags (${Money.r2(o.bags * o.kgPerBag / 100)} qtl)</p>
+      <div class="card"><div class="kv"><span>Goods</span><b>${Fmt.inr(o.baseAmount)}</b></div><div class="kv"><span>Service fee ${PW_RULES.FEE_PCT}% (to you)</span><b>${Fmt.inr(o.feeAmount)}</b></div><div class="kv"><span>Debit from manager wallet</span><b>${Fmt.inr(Number(o.baseAmount) + Number(o.feeAmount))}</b></div><div class="kv"><span>Manager wallet now</span><b>${Fmt.inr(bal)}</b></div></div>
+      <p class="muted">You do not scan anything. After this, the manager scans each bag's QR in his own app and the bags go into his stock. You can follow the "Scanned x / ${o.bags}" count here.</p>
+      <div class="row"><button class="btn btn-ghost" onclick="Modal.close()">Cancel</button><button class="btn btn-primary" id="isGo" onclick="App.pages.orders.confirmIssue('${id}')">Confirm & debit wallet</button></div><div class="err" id="isErr"></div>`);
   }
-  _paintIssue(){
-    const s = this._is, el = document.getElementById('isList'); if(!el) return;
-    document.getElementById('isCount').textContent = `${s.items.length} / ${s.order.bags}`;
-    el.innerHTML = s.items.map((b,i) => `<span class="codechip">${Fmt.esc(Fmt.short(b.code))} <a onclick="App.pages.orders.dropBag(${i})">✕</a></span>`).join('') || '<span class="muted">Nothing scanned yet</span>';
-  }
-  dropBag(i){ this._is.items.splice(i,1); this._paintIssue(); }
-  async addCode(code){
-    const s = this._is, o = s.order;
-    if(s.items.length >= o.bags) throw new Error('You already have all ' + o.bags + ' bags.');
-    const id = await BagService.idFor(code);
-    if(s.items.some(x => x.id === id)) throw new Error('Already scanned.');
-    const b = await this.app.bags.get(code);
-    if(!b) throw new Error('Unknown bag — register it first in Warehouse Bags.');
-    if(b.status !== 'warehouse') throw new Error('Bag is already ' + b.status + '.');
-    if(b.product !== o.product) throw new Error('This bag is ' + b.product + ', order is for ' + o.product + '.');
-    s.items.push({ id, code: b.code }); this._paintIssue();
-    return `Added (${s.items.length}/${o.bags})`;
-  }
-  scan(){ QRScanner.open({ title: `Issue bags (${this._is.order.bags})`, onCode: c => this.addCode(c) }); }
-  async pasteCodes(){
-    const lines = document.getElementById('isPaste').value.split('\n').map(x => x.trim()).filter(Boolean); let bad = 0;
-    for(const c of lines){ try{ await this.addCode(c); }catch(e){ bad++; } }
-    document.getElementById('isPaste').value = ''; if(bad) alert(bad + ' code(s) were skipped (unknown, not in warehouse, wrong product or duplicate).');
-  }
-  autoPick(){
-    const s = this._is, o = s.order, have = new Set(s.items.map(x => x.id));
-    const pool = this.store.bags.filter(b => b.status === 'warehouse' && b.product === o.product && !have.has(b.id)).sort((a,b) => ((a.createdAt&&a.createdAt.seconds)||0) - ((b.createdAt&&b.createdAt.seconds)||0));
-    pool.slice(0, o.bags - s.items.length).forEach(b => s.items.push({ id: b.id, code: b.code }));
-    this._paintIssue();
-    if(s.items.length < o.bags) alert(`Only ${s.items.length} bags of ${o.product} are available in the warehouse registry.`);
-    else alert('Hand over exactly the bags whose codes are listed — the manager will scan them next.');
-  }
-  async confirmIssue(){
-    const s = this._is, err = document.getElementById('isErr'), btn = document.getElementById('isGo');
-    err.style.display = 'none';
-    if(s.items.length !== s.order.bags){ err.textContent = `Select exactly ${s.order.bags} bags (have ${s.items.length}).`; err.style.display = 'block'; return; }
-    btn.disabled = true; btn.textContent = 'Issuing…';
+  async confirmIssue(id){
+    const o = this.store.orders.find(x => x.id === id), err = document.getElementById('isErr'), btn = document.getElementById('isGo');
+    err.style.display = 'none'; btn.disabled = true; btn.textContent = 'Issuing…';
     try{
-      await this.app.bags.issue(s.order, s.items.map(x => x.id));
-      await this.app.activity.log('order', `Issued ${s.order.bags} bags of ${s.order.product} to ${s.order.managerName}`);
-      Modal.close(); QRScanner.close();
-      WhatsAppService.open(s.order.managerPhone, `Namaste ${s.order.managerName} ji,\n${s.order.product} ke ${s.order.bags} bags aapko issue ho gaye hain. Wallet se Rs. ${(Number(s.order.baseAmount)+Number(s.order.feeAmount)).toLocaleString('en-IN')} kat gaye.\nKripya ERP mein "My Stock" kholkar har bag ka QR scan karke stock mein jodein.\n— Pacific Wisdom Agrotech`);
-    }catch(e){ err.textContent = e.message; err.style.display = 'block'; btn.disabled = false; btn.textContent = 'Issue & debit wallet'; }
+      await this.app.bags.issueOrder(o);
+      await this.app.activity.log('order', `Issued ${o.bags} bags of ${o.product} to ${o.managerName}`);
+      Modal.close();
+      WhatsAppService.open(o.managerPhone, `Namaste ${o.managerName} ji,\n${o.product} ke ${o.bags} bags aapko issue ho gaye hain. Wallet se Rs. ${(Number(o.baseAmount)+Number(o.feeAmount)).toLocaleString('en-IN')} kat gaye.\nKripya ERP mein "My Stock" kholkar har bag ka QR scan karke apne stock mein jodein.\n— Pacific Wisdom Agrotech`);
+    }catch(e){ err.textContent = e.message; err.style.display = 'block'; btn.disabled = false; btn.textContent = 'Confirm & debit wallet'; }
   }
 }

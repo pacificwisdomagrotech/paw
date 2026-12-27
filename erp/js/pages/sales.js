@@ -29,7 +29,7 @@ class SalesPage extends Page {
   /* ---------------- new sale ---------------- */
   openModal(){
     const inStock = this.store.bags.filter(b => b.status === 'stock'), names = [...new Set(inStock.map(b => b.product))];
-    if(!names.length){ alert('You have no bags in stock. Receive issued bags first (My Stock → Scan).'); return; }
+    if(!names.length){ alert('You have no bags in stock. Scan the bags you received first (My Stock → Scan).'); return; }
     this._s = { product: null, items: [] };
     Modal.open(`<h3>New Sale</h3>
       <div class="section-title">Customer</div>
