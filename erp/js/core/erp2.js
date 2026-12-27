@@ -6,7 +6,7 @@ const PW_RULES = {
   FEE_PCT: 3,          // % of goods amount, charged to manager on top, credited to admin when the order is issued
   SHARE_PCT: 20,       // % of (selling price - purchase price) per bag, credited to admin on every sale
   MANAGER_EMAIL_DOMAIN: 'mgr.pwagrotech.com', // managers log in with mobile number; this builds their hidden login email
-  ADMIN_UPI: '',       // e.g. 'name@bank' — shown to managers on the recharge screen (optional)
+  ADMIN_UPI: '9975374625@upi',       // e.g. 'name@bank' — shown to managers on the recharge screen (optional)
   MAX_BAGS_PER_BATCH: 400,
   COMPANY: {
     name: 'Pacific Wisdom Agrotech Pvt. Ltd.',
